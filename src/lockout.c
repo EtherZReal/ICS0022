@@ -83,7 +83,16 @@ static void write_entry(FILE *out, const struct entry *e)
 
 /* Rewrite lockout.txt through a temp file + rename.  Expired entries of other
  * names are dropped on the way, so the file stays small. */
+static void rewrite_locked(const char *username, int op);
+
 static void rewrite(const char *username, int op)
+{
+    data_lock();                   /* read-modify-write: one writer at a time */
+    rewrite_locked(username, op);
+    data_unlock();
+}
+
+static void rewrite_locked(const char *username, int op)
 {
     char line[LINE_LEN];
     struct entry e;

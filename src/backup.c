@@ -34,8 +34,10 @@ static int is_stamp_bak(const char *s)
     return 1;
 }
 
-/* Keep only the newest BACKUP_KEEP snapshots of `name`.  The timestamp is
- * YYYYMMDD-HHMMSS in UTC, so sorting names alphabetically sorts them by age. */
+/* Keep only the newest BACKUP_KEEP snapshots of `name`.  The timestamp is in
+ * UTC, so sorting names alphabetically sorts them by age.  Only names of the
+ * exact form "<name>.<timestamp>.bak" count: the backups of a file called
+ * "vault_al.txt.txt" must never be mistaken for those of "vault_al.txt". */
 static void rotate(const char *name)
 {
     static char names[MAX_LISTED][NAME_LEN];

@@ -2,7 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "paths.h"
 
@@ -81,4 +84,32 @@ int data_remove(const char *name)
         return -1;
     }
     return remove(path);
+}
+
+static int lock_fd = -1;
+static int lock_depth = 0;
+
+void data_lock(void)
+{
+    if (lock_depth++ > 0) {
+        return;
+    }
+    char path[512];
+    if (data_path(path, sizeof(path), ".lock") != 0) {
+        return;
+    }
+    lock_fd = open(path, O_CREAT | O_RDWR, 0600);
+    if (lock_fd >= 0) {
+        while (flock(lock_fd, LOCK_EX) != 0 && errno == EINTR) {
+        }
+    }
+}
+
+void data_unlock(void)
+{
+    if (lock_depth > 0 && --lock_depth == 0 && lock_fd >= 0) {
+        flock(lock_fd, LOCK_UN);
+        close(lock_fd);
+        lock_fd = -1;
+    }
 }

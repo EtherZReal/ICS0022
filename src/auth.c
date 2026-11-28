@@ -121,16 +121,36 @@ int create_user() {
     }
     secure_zero(password, sizeof(password));
 
+    /* Check again under the lock: another instance may have registered the
+     * same name while this one was busy hashing. */
+    data_lock();
+    if (find_user(username, NULL, NULL)) {
+        data_unlock();
+        printf("\n\nUsername already exists.\n\n");
+        return 1;
+    }
+
     backup_file(USERS_FILE);
 
     FILE *file = data_fopen(USERS_FILE, "a");
     if (file == NULL) {
+        data_unlock();
         printf("\n\nError opening file.\n\n");
         return 1;
     }
 
-    fprintf(file, "%s %s %s\n", username, hash, salt_hex);
-    fclose(file);
+int wrote = (fprintf(file, "%s %s %s\n", username, hash, salt_hex) >= 0);
+    if (fflush(file) != 0 || ferror(file)) {
+        wrote = 0;
+    }
+    if (fclose(file) != 0) {
+        wrote = 0;
+    }
+    data_unlock();
+    if (!wrote) {
+        printf("\n\nError saving user.\n\n");
+        return 1;
+    }
 
     printf("\n\nUser created successfully.\n\n");
     log_event("USER_CREATED", username, NULL);
@@ -215,7 +235,7 @@ int login_user() {
     }
 
     printf("\n\nLogin failed.\n\n");
-    log_event("LOGIN_FAILED", username, NULL);
+    log_event("LOGIN_FAILED", valid_name ? username : NULL, NULL);
 
     return 1;
 }

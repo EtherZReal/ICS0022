@@ -24,4 +24,12 @@ FILE *data_fopen(const char *name, const char *mode);
 int   data_rename(const char *from, const char *to);
 int   data_remove(const char *name);
 
+/* One lock for the whole data directory (flock on "<data dir>/.lock").
+ * Held only around a read-modify-write of the data files, never while
+ * waiting for the user to type.  Two program instances (or two sessions of
+ * the same user) therefore cannot overwrite each other's changes.  Calls can
+ * be nested; the lock is released by the matching outermost data_unlock(). */
+void data_lock(void);
+void data_unlock(void);
+
 #endif

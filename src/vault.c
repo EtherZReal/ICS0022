@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include "vault.h"
@@ -56,12 +56,12 @@ static int vault_name(const char *owner, char *out, size_t size, int tmp)
     return (n < 0 || (size_t)n >= size) ? -1 : 0;
 }
 
-/* The AAD ties each ciphertext to its owner, site and field.  The owner and
- * site columns in vault.txt are plain text that anyone with file access could
- * edit, but the AAD makes such edits fail closed:
- *   - an entry moved to another owner or site no longer decrypts (wrong AAD,
- *     and also the wrong user's key);
- *   - the username and password of an entry can't be swapped.
+/* The AAD ties each ciphertext to its owner, site and field, so changes made
+ * to the files by hand fail closed:
+ *   - a vault file copied under another user's name no longer decrypts (wrong
+ *     AAD, and also the wrong user's key);
+ *   - an entry moved to another site, or with its username and password
+ *     swapped, fails to decrypt instead of showing wrong data.
  * owner/site only contain [A-Za-z0-9._-], so "|" is an unambiguous separator. */
 static void make_aad(char *aad, size_t size, const char *owner,
                      const char *site, const char *field)
@@ -88,9 +88,9 @@ static int seal_record(const unsigned char *key, const char *owner,
     return 1;
 }
 
-static void write_record(FILE *f, const struct record *r)
+static int write_record(FILE *f, const struct record *r)
 {
-    fprintf(f, "%s %s %s\n", r->site, r->enc_user, r->enc_pw);
+    return fprintf(f, "%s %s %s\n", r->site, r->enc_user, r->enc_pw) < 0 ? -1 : 0;
 }
 
 /* Access control: the owner is always the authenticated user passed down from
@@ -123,14 +123,25 @@ static int find_record(const char *owner, const char *site, struct record *out)
     return found;
 }
 
-/* Copy the vault to a temp file, replacing (replacement != NULL) or dropping
- * (replacement == NULL) this owner's record for `site`.  Other lines, including
- * other users' records, are copied through untouched.  The temp file then
- * replaces the vault in one rename(), so a crash can't leave a half-written
- * vault, and a backup is taken first.
- * Returns 1 = changed, 0 = not found, -1 = error. */
+/* Copy this user's vault to a temp file, replacing (replacement != NULL) or
+ * dropping (replacement == NULL) the record for `site`.  Other lines are
+ * copied through untouched.  The temp file then replaces the vault in one
+ * rename(), so a crash can't leave a half-written vault, and a backup is
+ * taken first.  Returns 1 = changed, 0 = not found, -1 = error. */
+static int rewrite_vault_locked(const char *owner, const char *site,
+                                const struct record *replacement);
+
 static int rewrite_vault(const char *owner, const char *site,
                          const struct record *replacement)
+{
+    data_lock();                   /* no other instance may write meanwhile */
+    int r = rewrite_vault_locked(owner, site, replacement);
+    data_unlock();
+    return r;
+}
+
+static int rewrite_vault_locked(const char *owner, const char *site,
+                                const struct record *replacement)
 {
     char line[VAULT_LINE_LEN];
     char name[64], tmp_name[72];
@@ -157,8 +168,11 @@ static int rewrite_vault(const char *owner, const char *site,
     while (fgets(line, sizeof(line), in) != NULL) {
         if (parse_line(line, &r) && strcmp(r.site, site) == 0) {
             found = 1;
-            if (replacement != NULL) {
-                write_record(out, replacement);
+            if (replacement != NULL && write_record(out, replacement) != 0) {
+                fclose(in);
+                fclose(out);
+                data_remove(tmp_name);
+                return -1;
             }
         } else {
             fputs(line, out);
@@ -189,6 +203,9 @@ static int prompt_site(const char *prompt, char *site, size_t size)
 {
     printf("%s", prompt);
     if (read_line(site, size) != 0 || !is_valid_site(site)) {
+        if (input_timed_out()) {
+            return 0;
+        }
         printf("\n\nInvalid site name (1-64 characters: letters, digits, '.', '_' or '-').\n\n");
         return 0;
     }
@@ -199,6 +216,9 @@ static int prompt_credential(char *user, size_t usize, char *pw, size_t psize)
 {
     printf("Username: ");
     if (read_line(user, usize) != 0 || !is_valid_text(user, 1, MAX_FIELD)) {
+        if (input_timed_out()) {
+            return 0;
+        }
         printf("\n\nInvalid username (1-%d printable characters).\n\n", MAX_FIELD);
         return 0;
     }
@@ -207,16 +227,19 @@ static int prompt_credential(char *user, size_t usize, char *pw, size_t psize)
     if (read_password(pw, psize) != 0 || !is_valid_text(pw, 1, MAX_FIELD)) {
         secure_zero(user, usize);
         secure_zero(pw, psize);
+        if (input_timed_out()) {
+            return 0;
+        }
         printf("\n\nInvalid password (1-%d printable characters).\n\n", MAX_FIELD);
         return 0;
     }
     return 1;
 }
 
-/* Ask for the master password again before a high-risk action (revealing or
- * changing a stored password).  Wrong attempts count toward the same lockout
- * as login, otherwise someone at an unattended terminal could guess the master
- * password here without limit.  Returns 1 if confirmed. */
+/* Ask for the master password again before a high-risk action (revealing,
+ * changing or deleting a stored credential). Wrong attempts count toward the
+ * same lockout as login, otherwise someone at an unattended terminal could
+ * guess the master password here without limit. Returns 1 if confirmed. */
 static int reauthenticate(const char *owner)
 {
     char master[100];
@@ -228,6 +251,9 @@ static int reauthenticate(const char *owner)
 
     if (result == AUTH_OK) {
         return 1;
+    }
+    if (input_timed_out()) {
+        return 0;                        /* the menu loop ends the session */
     }
 
     log_event("REAUTH_FAILED", owner, NULL);
@@ -243,7 +269,7 @@ static int reauthenticate(const char *owner)
 
 static void add_credential(const char *owner, const unsigned char *key)
 {
-    char site[100];
+    char site[65];
     char user[MAX_FIELD + 1];
     char pw[MAX_FIELD + 1];
     char name[64];
@@ -259,20 +285,33 @@ static void add_credential(const char *owner, const unsigned char *key)
 
     if (vault_name(owner, name, sizeof(name), 0) != 0) {
         printf("\n\nError saving credential.\n\n");
-    } else if (find_record(owner, site, NULL)) {
-        printf("\n\nThat site already has a credential. Use Update instead.\n\n");
     } else if (!seal_record(key, owner, site, user, pw, &r)) {
         printf("\n\nError saving credential.\n\n");
+    } else if (data_lock(), find_record(owner, site, NULL)) {
+        data_unlock();
+        printf("\n\nThat site already has a credential. Use Update instead.\n\n");
     } else {
         backup_file(name);
         f = data_fopen(name, "a");
         if (f == NULL) {
+            data_unlock();
             printf("\n\nError saving credential.\n\n");
         } else {
-            write_record(f, &r);
-            fclose(f);
-            printf("\n\nCredential saved.\n\n");
-            log_event("ADD_CREDENTIAL", owner, site);
+            /* Only report success if the data really reached the file. */
+            int wrote = (write_record(f, &r) == 0);
+            if (fflush(f) != 0 || ferror(f)) {
+                wrote = 0;
+            }
+            if (fclose(f) != 0) {
+                wrote = 0;
+            }
+            data_unlock();
+            if (wrote) {
+                printf("\n\nCredential saved.\n\n");
+                log_event("ADD_CREDENTIAL", owner, site);
+            } else {
+                printf("\n\nError saving credential.\n\n");
+            }
         }
     }
 
@@ -314,6 +353,36 @@ static void view_credentials(const char *owner, const unsigned char *key)
     if (count == 0) {
         printf("(none)\n");
     }
+}
+
+/* Screen lines a text of `chars` characters takes, given the terminal width
+ * (a long username or password wraps onto more than one line). */
+static int screen_lines(size_t chars, int cols)
+{
+    int n = (int)((chars + (size_t)cols - 1) / (size_t)cols);
+    return n < 1 ? 1 : n;
+}
+
+/* Characters, not bytes: UTF-8 continuation bytes (10xxxxxx) take no space. */
+static size_t text_width(const char *s)
+{
+    size_t n = 0;
+    for (; *s; s++) {
+        if (((unsigned char)*s & 0xC0) != 0x80) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static int terminal_columns(void)
+{
+    struct winsize ws;
+    if (isatty(STDOUT_FILENO) && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 &&
+        ws.ws_col > 0) {
+        return ws.ws_col;
+    }
+    return 80;
 }
 
 static void reveal_credential(const char *owner, const unsigned char *key)
@@ -358,11 +427,17 @@ static void reveal_credential(const char *owner, const unsigned char *key)
         }
         secure_zero(shown, sizeof(shown));
 
+        /* Lines to erase afterwards: the hint line + the password line(s) +
+         * the username line(s), counting wrapped lines ("Username: " and
+         * "Password: " are 10 characters each). */
+        int cols = terminal_columns();
+        int up = 1 + screen_lines(10 + text_width(pw), cols) +
+                     screen_lines(10 + text_width(user), cols);
+
         printf("(hidden again in %d seconds)\n", REVEAL_SECONDS);
         fflush(stdout);
         sleep(REVEAL_SECONDS);
-        /* move up 3 lines and erase them */
-        printf("\033[3A\033[J");
+        printf("\033[%dA\033[J", up);
         printf("Credential hidden.\n\n");
 
         log_event("REVEAL_CREDENTIAL", owner, site);
@@ -441,17 +516,11 @@ static void delete_credential(const char *owner)
     }
 }
 
-void vault_menu(const char *username, const unsigned char *key) 
+/* Runs the menu until logout.  Returns 1 if the session ended because of
+ * inactivity. */
+static int session_loop(const char *username, const unsigned char *key) 
 {
-    char name[64];
-    time_t last_active = time(NULL);
-    
     force_logout = 0;
-
-    /* One snapshot per session, taken before anything is changed. */
-    if (vault_name(username, name, sizeof(name), 0) == 0) {
-        backup_file(name);
-    }
 
     while (1) {
         printf("\n=== Vault ===\n");
@@ -465,12 +534,10 @@ void vault_menu(const char *username, const unsigned char *key)
 
         int choice = read_choice();
 
-        /* Inactivity logout: a command typed after the allowed idle time is
-         * not run; the user must log in again. */
-        if (time(NULL) - last_active > SESSION_TIMEOUT_SECONDS) {
-            printf("\n\nSession expired after inactivity. Please log in again.\n\n");
-            log_event("SESSION_TIMEOUT", username, NULL);
-            return;
+        /* No input for the whole idle time: log out by ourselves, wherever
+         * the user was (menu, "Site:" prompt, master password prompt...). */
+        if (input_timed_out()) {
+            return 1;
         }
 
         switch (choice) {
@@ -492,14 +559,36 @@ void vault_menu(const char *username, const unsigned char *key)
             case 6:
             case -2: /* EOF: treat as logout */
                 printf("\n\nLogged out.\n\n");
-                return;
+                log_event("LOGOUT", username, NULL);
+                return 0;
             default:
                 printf("\n\nInvalid option.\n\n");
         }
 
-        if (force_logout) {
-            return;
+        if (input_timed_out()) {
+            return 1;
         }
-        last_active = time(NULL);
+        if (force_logout) {
+            return 0;
+        }
+    }
+}
+
+void vault_menu(const char *username, const unsigned char *key)
+{
+    char name[64];
+
+    /* One snapshot per session, taken before anything is changed. */
+    if (vault_name(username, name, sizeof(name), 0) == 0) {
+        backup_file(name);
+    }
+
+    input_set_timeout(SESSION_TIMEOUT_SECONDS);
+    int expired = session_loop(username, key);
+    input_set_timeout(0);
+
+    if (expired) {
+        printf("\n\nSession expired after inactivity. Please log in again.\n\n");
+        log_event("SESSION_TIMEOUT", username, NULL);
     }
 }

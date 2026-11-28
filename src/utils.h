@@ -17,6 +17,12 @@ int read_choice(void);
 /* Like read_line but with terminal echo turned off. Same return codes. */
 int read_password(char *buf, size_t size);
 
+/* Idle timeout for reads: after `seconds` without any completed input line
+ * the read functions return -3 and input_timed_out() stays true until the
+ * next call of input_set_timeout().  0 turns the timeout off. */
+void input_set_timeout(int seconds);
+int  input_timed_out(void);
+
 void secure_zero(void *ptr, size_t len);
 
 /* Ask the OS to keep a buffer out of swap (best effort: returns 0 if locked,

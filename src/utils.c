@@ -1,8 +1,11 @@
+#include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "utils.h"
@@ -25,28 +28,115 @@ void secure_unlock(void *ptr, size_t len)
     munlock(ptr, len);
 }
 
+/* ---- Input with an idle timeout ----------------------------------------- *
+ * While a session is open, every wait for input is limited: if nothing has
+ * been entered for `input_timeout` seconds, the read gives up (-3), so the
+ * caller can log out on its own instead of waiting for the next keypress.
+ * Needs unbuffered stdin (main() sets that), otherwise poll() could miss data
+ * already sitting in the stdio buffer. */
+static int    input_timeout = 0;      /* seconds, 0 = wait forever */
+static time_t last_activity = 0;
+static int    timed_out = 0;
+
+void input_set_timeout(int seconds)
+{
+    input_timeout = seconds;
+    last_activity = time(NULL);
+    timed_out = 0;
+}
+
+int input_timed_out(void)
+{
+    return timed_out;
+}
+
+/* 1 = input is ready (or no timeout set), 0 = the idle time ran out */
+static int wait_for_input(void)
+{
+    if (input_timeout <= 0) {
+        return 1;
+    }
+    for (;;) {
+        if (timed_out) {
+            return 0;
+        }
+        long left = (long)input_timeout - (long)(time(NULL) - last_activity);
+        if (left <= 0) {
+            timed_out = 1;
+            return 0;
+        }
+        struct pollfd p = { STDIN_FILENO, POLLIN, 0 };
+        int r = poll(&p, 1, (int)(left * 1000));
+        if (r > 0) {
+            return 1;
+        }
+        if (r < 0 && errno != EINTR) {
+            return 1;                 /* poll failed: fall back to a normal read */
+        }
+    }
+}
+
+#define READ_TIMEOUT (-3)
+
+static int next_char(void)
+{
+    if (!wait_for_input()) {
+        return READ_TIMEOUT;
+    }
+    return getchar();
+}
+
 int read_line(char *buf, size_t size)
 {
+    size_t n = 0;
+    int c;
+
+    /* Show the prompt before waiting.  Prompts have no newline, so without
+     * this they would sit in the output buffer while poll() waits for typing. */
+    fflush(stdout);
+
     if (size == 0) {
         return -1;
     }
-    if (fgets(buf, (int)size, stdin) == NULL) {
-        buf[0] = '\0';
-        return -1;
+
+    while (n < size - 1) {
+        c = next_char();
+        if (c == READ_TIMEOUT) {
+            secure_zero(buf, size);
+            return READ_TIMEOUT;
+        }
+        if (c == EOF) {
+            break;
+        }
+        if (c == '\n') {
+            buf[n] = '\0';
+            last_activity = time(NULL);
+            return 0;
+        }
+        buf[n++] = (char)c;
+    }
+    buf[n] = '\0';
+
+    if (n < size - 1) {                /* stopped early: end of input */
+        if (n == 0) {
+            return -1;
+        }
+        return 0;                      /* last line had no newline */
     }
 
-    size_t n = strlen(buf);
-    if (n > 0 && buf[n - 1] == '\n') {
-        buf[n - 1] = '\0';
-        return 0;
-    }
-
-    int c, overflow = 0;
-    while ((c = getchar()) != '\n' && c != EOF) {
+    /* Buffer full without a newline: the line was too long (or fits exactly).
+     * Drain the rest so it can't leak into the next prompt. */
+    int overflow = 0;
+    while ((c = next_char()) != '\n' && c != EOF) {
+        if (c == READ_TIMEOUT) {
+            secure_zero(buf, size);
+            return READ_TIMEOUT;
+        }
         overflow = 1;
     }
+    last_activity = time(NULL);
     if (overflow) {
-        secure_zero(buf, size);
+        secure_zero(buf, size);          /* may hold part of a password */
         return -2;
     }
     return 0;
@@ -59,6 +149,9 @@ int read_choice(void)
 
     if (rc == -1) {
         return -2;
+    }
+    if (rc == READ_TIMEOUT) {
+        return READ_TIMEOUT;
     }
     if (rc != 0 || line[0] == '\0') {
         return -1;
