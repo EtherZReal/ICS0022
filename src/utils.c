@@ -2,6 +2,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <termios.h>
@@ -165,12 +166,45 @@ int read_choice(void)
     return (int)v;
 }
 
+/* Terminal settings to put back if a signal (Ctrl-C, kill, closed window)
+ * ends the program while a password prompt has echo turned off. */
+static struct termios saved_tty;
+static volatile sig_atomic_t tty_saved = 0;
+
+static const int exit_signals[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
+#define N_EXIT_SIGNALS (sizeof(exit_signals) / sizeof(exit_signals[0]))
+
+static void restore_tty_and_exit(int sig)
+{
+    if (tty_saved) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &saved_tty);
+    }
+    /* End the program the normal way for this signal. */
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 int read_password(char *buf, size_t size)
 {
     struct termios oldt, newt;
+    struct sigaction sa, old_exit[N_EXIT_SIGNALS], old_tstp;
     int have_tty = isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &oldt) == 0;
 
     if (have_tty) {
+        saved_tty = oldt;
+        tty_saved = 1;
+
+        memset(&sa, 0, sizeof(sa));
+        sigemptyset(&sa.sa_mask);
+        sa.sa_handler = restore_tty_and_exit;
+        for (size_t i = 0; i < N_EXIT_SIGNALS; i++) {
+            sigaction(exit_signals[i], &sa, &old_exit[i]);
+        }
+        /* Ctrl-Z would leave the shell without echo, so it is ignored
+         * while the password is being typed. */
+        sa.sa_handler = SIG_IGN;
+        sigaction(SIGTSTP, &sa, &old_tstp);
+
         newt = oldt;
         newt.c_lflag &= ~ECHO;
         tcsetattr(STDIN_FILENO, TCSANOW, &newt);
@@ -180,6 +214,11 @@ int read_password(char *buf, size_t size)
 
     if (have_tty) {
         tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+        tty_saved = 0;
+        for (size_t i = 0; i < N_EXIT_SIGNALS; i++) {
+            sigaction(exit_signals[i], &old_exit[i], NULL);
+        }
+        sigaction(SIGTSTP, &old_tstp, NULL);
     }
     printf("\n");
     return rc;
@@ -205,17 +244,57 @@ static int name_ok(const char *s, size_t min, size_t max)
 int is_valid_account_name(const char *s) { return name_ok(s, 3, 32); }
 int is_valid_site(const char *s)         { return name_ok(s, 1, 64); }
 
+/* Bytes in the UTF-8 character at s, or 0 if it is malformed or a control
+ * character (C0, DEL, or C1 U+0080-U+009F, which some terminals obey as
+ * escape codes, e.g. 0x9B = CSI). */
+static size_t utf8_char_len(const unsigned char *s)
+{
+    unsigned char c = s[0];
+    size_t len;
+    unsigned int cp;
+
+    if (c < 0x20 || c == 0x7f) {
+        return 0;
+    }
+    if (c < 0x80) {
+        return 1;
+    }
+    if (c >= 0xC2 && c <= 0xDF) {
+        len = 2; cp = c & 0x1F;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+        len = 3; cp = c & 0x0F;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+        len = 4; cp = c & 0x07;
+    } else {
+        return 0;          /* stray continuation byte, 0xC0/0xC1, 0xF5+ */
+    }
+    for (size_t i = 1; i < len; i++) {
+        if ((s[i] & 0xC0) != 0x80) {
+            return 0;      /* also stops at the terminating NUL */
+        }
+        cp = (cp << 6) | (s[i] & 0x3F);
+    }
+    if ((len == 3 && cp < 0x800) || (len == 4 && cp < 0x10000) ||  /* overlong */
+        (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF ||          /* not text */
+        (cp >= 0x80 && cp <= 0x9F)) {                               /* C1 */
+        return 0;
+    }
+    return len;
+}
+
 int is_valid_text(const char *s, size_t min, size_t max)
 {
     size_t n = strlen(s);
     if (n < min || n > max) {
         return 0;
     }
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c < 0x20 || c == 0x7f) {
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        size_t len = utf8_char_len(p);
+        if (len == 0) {
             return 0;
         }
+        p += len;
     }
     return 1;
 }

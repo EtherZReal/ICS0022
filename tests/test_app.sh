@@ -14,6 +14,11 @@ if [ ! -x "$BIN" ]; then
 fi
 BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 
+REAL_BIN=${2:-}                   # normal build, for checks the test build skips
+if [ -n "$REAL_BIN" ]; then
+    REAL_BIN=$(cd "$(dirname "$REAL_BIN")" && pwd)/$(basename "$REAL_BIN")
+fi
+
 PASS=0
 FAIL=0
 ROOT=$(mktemp -d)
@@ -340,6 +345,27 @@ eq    "T14.1 'Alice' and 'alice' are two separate accounts" "$(wc -l < "$(f user
 has   "T14.2 login with the exact name works"               "$out" "Login successful!"
 has   "T14.3 login with a different capitalisation fails"   "$out" "Login failed."
 if [ -f "$(f vault_Alice.txt)" ] && [ ! -e "$(f vault_alice.txt)" ]; then ok "T14.4 the vault file keeps the exact name"; else bad "T14.4 vault file name wrong"; fi
+
+# ---- T15 reveal needs a terminal (normal build) ----
+if [ -n "$REAL_BIN" ]; then
+    echo "T15 reveal is refused when the output is not a terminal"
+    new_env t15
+    out=$({ reg alice "$PW"; login alice "$PW"
+            printf '%s\n' 1 gmail me secret123 3 6 3; } | "$REAL_BIN" 2>&1)
+    has   "T15.1 reveal refused when output is a pipe" "$out" "only works when the output is a terminal"
+    hasnt "T15.2 the password is not printed"          "$out" "secret123"
+fi
+
+# ---- T16 existing data folder is checked ----
+echo "T16 an existing data folder is checked"
+new_env t16
+mkdir -p "$PM_DATA_DIR" && chmod 755 "$PM_DATA_DIR"
+printf '3\n' | run >/dev/null
+eq  "T16.1 a too-open data folder is tightened to 700" "$(stat -c %a "$PM_DATA_DIR")" "700"
+new_env t16b
+mkdir -p "$(dirname "$PM_DATA_DIR")" && : > "$PM_DATA_DIR"     # a file, not a folder
+out=$(printf '3\n' | run)
+has "T16.2 a file in place of the data folder is refused"  "$out" "Data directory problem"
 
 # ---- summary ----
 echo

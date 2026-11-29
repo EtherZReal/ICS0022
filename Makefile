@@ -22,7 +22,8 @@ BUILD := build
 
 # Test builds shorten two waits: a password reveal lasts 1 second (not 10)
 # and an idle session expires after 3 seconds (not 15 minutes).
-TEST_DEFS := -DREVEAL_SECONDS=1 -DSESSION_TIMEOUT_SECONDS=3
+TEST_DEFS := -DREVEAL_SECONDS=1 -DSESSION_TIMEOUT_SECONDS=3 \
+             -DPM_TEST_ALLOW_PIPED_REVEAL
 
 .PHONY: all run test test-unit test-app asan test-asan clean help
 
@@ -53,17 +54,19 @@ test-unit: $(BUILD)/test_crypto $(BUILD)/test_memory
 	./$(BUILD)/test_crypto
 	./$(BUILD)/test_memory
 
-test-app: $(BUILD)/pm_test
-	bash tests/test_app.sh ./$(BUILD)/pm_test
+test-app: $(BUILD)/pm_test pm
+    bash tests/test_app.sh ./$(BUILD)/pm_test ./pm
 
 # PM_KEEP_DUMPABLE: the leak checker needs to attach to the process itself.
-asan: $(SRCS) $(HDRS) | $(BUILD)
-	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-	    -fno-omit-frame-pointer -DPM_KEEP_DUMPABLE $(TEST_DEFS) \
-	    $(SRCS) $(LDLIBS) -o $(BUILD)/pm_asan $(LDLIBS) -o $(BUILD)/pm_asan
+asan: $(BUILD)/pm_asan
 
-test-asan: asan
-	bash tests/test_app.sh ./$(BUILD)/pm_asan
+$(BUILD)/pm_asan: $(SRCS) $(HDRS) | $(BUILD)
+    $(CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
+        -fno-omit-frame-pointer -DPM_KEEP_DUMPABLE $(TEST_DEFS) \
+        $(SRCS) $(LDLIBS) -o $@
+
+test-asan: $(BUILD)/pm_asan
+    bash tests/test_app.sh ./$(BUILD)/pm_asan
 
 clean:
 	rm -rf $(BUILD) pm

@@ -165,20 +165,35 @@ static int rewrite_vault_locked(const char *owner, const char *site,
         return -1;
     }
 
+    int ok = 1;
     while (fgets(line, sizeof(line), in) != NULL) {
         if (parse_line(line, &r) && strcmp(r.site, site) == 0) {
             found = 1;
             if (replacement != NULL && write_record(out, replacement) != 0) {
-                fclose(in);
-                fclose(out);
-                data_remove(tmp_name);
-                return -1;
+                ok = 0;
+                break;
             }
-        } else {
-            fputs(line, out);
+        } else if (fputs(line, out) == EOF) {
+            ok = 0;
+            break;
         }
     }
+    if (ferror(in)) {              /* a read error must not drop the rest */
+        ok = 0;
+    }
     fclose(in);
+
+    /* The new vault must really be on disk before it replaces the old one. */
+    if (fflush(out) != 0 || ferror(out) || fsync(fileno(out)) != 0) {
+        ok = 0;
+    }
+    if (fclose(out) != 0) {
+        ok = 0;
+    }
+    if (!ok) {
+        data_remove(tmp_name);
+        return -1;
+    }
 
     if (fflush(out) != 0 || ferror(out)) {
         fclose(out);
@@ -216,6 +231,7 @@ static int prompt_credential(char *user, size_t usize, char *pw, size_t psize)
 {
     printf("Username: ");
     if (read_line(user, usize) != 0 || !is_valid_text(user, 1, MAX_FIELD)) {
+        secure_zero(user, usize);
         if (input_timed_out()) {
             return 0;
         }
@@ -299,7 +315,7 @@ static void add_credential(const char *owner, const unsigned char *key)
         } else {
             /* Only report success if the data really reached the file. */
             int wrote = (write_record(f, &r) == 0);
-            if (fflush(f) != 0 || ferror(f)) {
+            if (fflush(f) != 0 || ferror(f) || fsync(fileno(f)) != 0) {
                 wrote = 0;
             }
             if (fclose(f) != 0) {
@@ -393,6 +409,15 @@ static void reveal_credential(const char *owner, const unsigned char *key)
     char pw[MAX_FIELD + 1];
     char shown[2 * MAX_FIELD + 64];
     struct record r;
+
+    #ifndef PM_TEST_ALLOW_PIPED_REVEAL
+    /* A revealed password can only be erased from a terminal screen; sent
+     * to a file or pipe it would stay there for good, so refuse. */
+    if (!isatty(STDOUT_FILENO)) {
+        printf("\n\nReveal only works when the output is a terminal.\n\n");
+        return;
+    }
+    #endif
 
     if (!prompt_site("Site to reveal: ", site, sizeof(site))) {
         return;
@@ -577,11 +602,6 @@ static int session_loop(const char *username, const unsigned char *key)
 void vault_menu(const char *username, const unsigned char *key)
 {
     char name[64];
-
-    /* One snapshot per session, taken before anything is changed. */
-    if (vault_name(username, name, sizeof(name), 0) == 0) {
-        backup_file(name);
-    }
 
     input_set_timeout(SESSION_TIMEOUT_SECONDS);
     int expired = session_loop(username, key);

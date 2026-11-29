@@ -34,12 +34,26 @@ const char *backup_dir(void)
     return buf;
 }
 
+/* Create the directory, or check the one that is already there: it must be
+ * a real directory owned by this user, and nobody else may get in.  A folder
+ * that is too open (e.g. 755 from unpacking a zip) is tightened to 700. */
 static int ensure_dir(const char *path)
 {
-    if (mkdir(path, 0700) == 0 || errno == EEXIST) {
-        return 0;
+    struct stat st;
+
+    if (mkdir(path, 0700) != 0 && errno != EEXIST) {
+        return -1;
     }
-    return -1;
+    if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        return -1;                       /* e.g. a file with that name */
+    }
+    if (st.st_uid != geteuid()) {
+        return -1;                       /* someone else's folder */
+    }
+    if ((st.st_mode & 077) != 0 && chmod(path, 0700) != 0) {
+        return -1;
+    }
+    return 0;
 }
 
 int init_data_dirs(void)

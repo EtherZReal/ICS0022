@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "auth.h"
 #include "backup.h"
@@ -139,8 +140,8 @@ int create_user() {
         return 1;
     }
 
-int wrote = (fprintf(file, "%s %s %s\n", username, hash, salt_hex) >= 0);
-    if (fflush(file) != 0 || ferror(file)) {
+    int wrote = (fprintf(file, "%s %s %s\n", username, hash, salt_hex) >= 0);
+    if (fflush(file) != 0 || ferror(file) || fsync(fileno(file)) != 0) {
         wrote = 0;
     }
     if (fclose(file) != 0) {
@@ -192,6 +193,13 @@ int login_user() {
     printf("Password: ");
     read_password(password, sizeof(password));
 
+    if (valid_name && lockout_is_locked(username, &seconds_left)) {
+        secure_zero(password, sizeof(password));
+        printf("\n\nToo many failed attempts. Try again in %ld minutes.\n\n",
+               (seconds_left + 59) / 60);
+        log_event("LOGIN_BLOCKED", username, NULL);
+        return 1;
+    }
     if (valid_name && find_user(username, stored_hash, stored_salt)) {
         if (crypto_verify_password(password, stored_hash)) {
             /* Password is right: now derive the vault key from it. */

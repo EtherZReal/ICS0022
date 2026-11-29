@@ -118,12 +118,12 @@ int backup_file(const char *name)
         ok = 0;
     }
     fclose(in);
-    if (fflush(out) != 0) {
+    if (fflush(out) != 0 || fsync(fileno(out)) != 0) {
         ok = 0;
-    } else {
-        fsync(fileno(out));
     }
-    fclose(out);
+    if (fclose(out) != 0) {
+        ok = 0;
+    }
 
     if (!ok) {
         remove(dst_path);

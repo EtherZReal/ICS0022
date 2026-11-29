@@ -76,9 +76,9 @@ static void apply_failure(struct entry *e, long long now)
     }
 }
 
-static void write_entry(FILE *out, const struct entry *e)
+static int write_entry(FILE *out, const struct entry *e)
 {
-    fprintf(out, "%s %d %lld %lld\n", e->name, e->failures, e->last, e->until);
+    return fprintf(out, "%s %d %lld %lld\n", e->name, e->failures, e->last, e->until) < 0 ? -1 : 0;
 }
 
 /* Rewrite lockout.txt through a temp file + rename.  Expired entries of other
@@ -97,6 +97,7 @@ static void rewrite_locked(const char *username, int op)
     char line[LINE_LEN];
     struct entry e;
     int seen = 0;
+    int ok = 1;
     long long now = (long long)time(NULL);
 
     FILE *in  = data_fopen(LOCK_FILE, "r");        /* may not exist yet */
@@ -121,7 +122,10 @@ static void rewrite_locked(const char *username, int op)
         } else if (e.until <= now && now - e.last >= LOCKOUT_SECONDS) {
             continue;                              /* expired */
         }
-        write_entry(out, &e);
+        if (write_entry(out, &e) != 0) {
+            ok = 0;
+            break;
+        }
     }
     if (in != NULL) {
         fclose(in);
@@ -131,17 +135,22 @@ static void rewrite_locked(const char *username, int op)
         memset(&e, 0, sizeof(e));
         snprintf(e.name, sizeof(e.name), "%s", username);
         apply_failure(&e, now);
-        write_entry(out, &e);
+        if (write_entry(out, &e) != 0) {
+            ok = 0;
+        }
     }
 
-    if (fflush(out) != 0) {
-        fclose(out);
-        data_remove(LOCK_TMP);
-        return;
+    if (fflush(out) != 0 || ferror(out) || fsync(fileno(out)) != 0) {
+        ok = 0;
     }
-    fsync(fileno(out));
-    fclose(out);
-    data_rename(LOCK_TMP, LOCK_FILE);
+    if (fclose(out) != 0) {
+        ok = 0;
+    }
+    /* Only a complete file may replace lockout.txt; a half-written one
+     * could drop other users' failure counts. */
+    if (!ok || data_rename(LOCK_TMP, LOCK_FILE) != 0) {
+        data_remove(LOCK_TMP);
+    }
 }
 
 void lockout_record_failure(const char *username)

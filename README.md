@@ -23,7 +23,7 @@ Vault menu (after login):
 | 5 | Delete credential | yes |
 | 6 | Logout | no |
 
-Rules: account names are case-sensitive; account name 3-32 and site 1-64 characters from `A-Za-z0-9_-`;
+Rules: account names are case-sensitive; account name 3-32 and site 1-64 characters from `A-Za-z0-9._-`;
 master password 8-72 characters; stored username/password 1-99 characters.
 
 ## Build and run
@@ -46,7 +46,7 @@ Docker (needs `-it`: the program is interactive and hides password input):
     make test-asan    # end-to-end tests under AddressSanitizer + UBSan
 
 `make test` runs the crypto unit tests (`tests/test_crypto.c`), the
-memory-handling unit tests (`tests/test_memory.c`) and 99 end-to-end checks
+memory-handling unit tests (`tests/test_memory.c`) and 103 end-to-end checks
 (`tests/test_app.sh`) that drive the real program through stdin. The test build
 shortens two waits (reveal 1 s, inactivity timeout 3 s); the normal build uses
 10 s and 15 minutes.
@@ -104,8 +104,11 @@ Close the program, then copy the backup over the file:
 - Only the length of the master password is checked; there is no recovery.
 - Reveal Password shows a password briefly on screen after re-authentication;
   it is a deliberate exception to "never show passwords".
+- Reveal Password only works on a terminal. With output redirected to a file or pipe it is refused, since the password could not be erased from there. 
+  (The test build skips this check; T15 checks it on the normal build.)
 - The log is stored unencrypted with owner-only permissions. It contains usernames, site names and event times, but no secrets. It is not tamper-proof, and it is not rotated.
 - Some end-to-end tests depend on timing (idle timeout, concurrent instances). On a very slow or heavily loaded machine a check may occasionally fail; run make test again then.
+- 
 
 ## Source layout
 

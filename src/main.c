@@ -33,16 +33,16 @@ int main(void) {
     harden_process();
 
     if (init_data_dirs() != 0) {
-        printf("Could not create the data directory.\n");
+            printf("Data directory problem: it could not be created, is not a directory, or belongs to another user.\n");
         return 1;
     }
 
     while (1) {
-    printf("\n=== Password Manager ===\n");
-    printf("1. Register\n");
-    printf("2. Login\n");
-    printf("3. Exit\n");
-    printf("Choice: ");
+        printf("\n=== Password Manager ===\n");
+        printf("1. Register\n");
+        printf("2. Login\n");
+        printf("3. Exit\n");
+        printf("Choice: ");
 
         int choice = read_choice();
 
