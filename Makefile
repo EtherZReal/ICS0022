@@ -55,18 +55,18 @@ test-unit: $(BUILD)/test_crypto $(BUILD)/test_memory
 	./$(BUILD)/test_memory
 
 test-app: $(BUILD)/pm_test pm
-    bash tests/test_app.sh ./$(BUILD)/pm_test ./pm
+	bash tests/test_app.sh ./$(BUILD)/pm_test ./pm
 
 # PM_KEEP_DUMPABLE: the leak checker needs to attach to the process itself.
 asan: $(BUILD)/pm_asan
 
 $(BUILD)/pm_asan: $(SRCS) $(HDRS) | $(BUILD)
-    $(CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-        -fno-omit-frame-pointer -DPM_KEEP_DUMPABLE $(TEST_DEFS) \
-        $(SRCS) $(LDLIBS) -o $@
+	 $(CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
+		-fno-omit-frame-pointer -DPM_KEEP_DUMPABLE $(TEST_DEFS) \
+		$(SRCS) $(LDLIBS) -o $@
 
 test-asan: $(BUILD)/pm_asan
-    bash tests/test_app.sh ./$(BUILD)/pm_asan
+	 bash tests/test_app.sh ./$(BUILD)/pm_asan
 
 clean:
 	rm -rf $(BUILD) pm

@@ -195,14 +195,6 @@ static int rewrite_vault_locked(const char *owner, const char *site,
         return -1;
     }
 
-    if (fflush(out) != 0 || ferror(out)) {
-        fclose(out);
-        data_remove(tmp_name);
-        return -1;
-    }
-    fsync(fileno(out));
-    fclose(out);
-
     if (!found) {
         data_remove(tmp_name);
         return 0;
