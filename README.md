@@ -112,3 +112,18 @@ Close the program, then copy the backup over the file:
     src/     auth, vault, crypto, lockout, backup, paths, logging, utils, main
     tests/   test_crypto.c, test_memory.c, test_app.sh
     Makefile, Dockerfile, .dockerignore, .gitignore
+
+## AI Usage Statement
+
+The following generative AI tools were used during this project:
+- Microsoft Copilot
+- Anthropic Claude
+
+These tools were used to assist with:
+- Brainstorming and design discussions
+- Debugging and troubleshooting
+- Reviewing code and identifying potential issues
+- Explaining programming and security concepts
+- Improving documentation and report writing
+
+All generated content was reviewed by the author before use. Final implementation decisions, testing, and verification were performed by the author, who remains fully responsible for the submitted work.
