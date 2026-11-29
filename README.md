@@ -16,6 +16,7 @@ Main menu: `1 Register`, `2 Login`, `3 Exit`.
 Vault menu (after login):
 
 | Choice | Action | Master password asked again? |
+|---|---|---|
 | 1 | Add credential | no |
 | 2 | List credentials (passwords always shown as `********`) | no |
 | 3 | Reveal password (visible for 10 seconds, then erased) | yes |
@@ -67,7 +68,7 @@ shortens two waits (reveal 1 s, inactivity timeout 3 s); the normal build uses
 - **Inactivity logout:** after 15 minutes without input.
 - **Memory:** secrets are wiped after use; the key is locked in memory; core
   dumps are disabled; the process is non-dumpable.
-- **Input validation:** allowlists, bounded reads, control characters rejected.
+- **Input validation:** allowlists, bounded reads, control characters rejected, control characters (including C1 codes) and malformed UTF-8 rejected.
 - **Logging:** `time=... event=... user=... target=...` in
   `password_manager.log`; never contains secrets.
 - **Concurrency:** a lock file (`data/.lock`, `flock`) makes writes to the data
@@ -79,10 +80,11 @@ shortens two waits (reveal 1 s, inactivity timeout 3 s); the normal build uses
 ## Configuration (environment variables)
 
 | Variable | Default | Meaning |
+|---|---|---|
 | `PM_DATA_DIR` | `data` | users, vaults, log, lockout state |
 | `PM_BACKUP_DIR` | `<data dir>/backups` | backups |
 
-Files are created mode 600, directories mode 700.
+Files are created mode 600, directories mode 700. An existing data or backup folder must belong to the user; if it is more open than 700 it is tightened to 700.
 
 ## Restoring a backup
 
@@ -108,7 +110,6 @@ Close the program, then copy the backup over the file:
   (The test build skips this check; T15 checks it on the normal build.)
 - The log is stored unencrypted with owner-only permissions. It contains usernames, site names and event times, but no secrets. It is not tamper-proof, and it is not rotated.
 - Some end-to-end tests depend on timing (idle timeout, concurrent instances). On a very slow or heavily loaded machine a check may occasionally fail; run make test again then.
-- 
 
 ## Source layout
 
@@ -119,8 +120,9 @@ Close the program, then copy the backup over the file:
 ## AI Usage Statement
 
 The following generative AI tools were used during this project:
-- Microsoft Copilot
 - Anthropic Claude
+- Microsoft Copilot
+- GitHub Copilot
 
 These tools were used to assist with:
 - Brainstorming and design discussions
