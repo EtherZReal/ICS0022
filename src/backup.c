@@ -68,7 +68,8 @@ static void rotate(const char *name)
     qsort(names, (size_t)count, NAME_LEN, cmp_names);
     for (int i = 0; i < count - BACKUP_KEEP; i++) {
         char path[512];
-        snprintf(path, sizeof(path), "%s/%s", backup_dir(), names[i]);
+        /* Precision limits (400 + 1 + 95 < 512) show the compiler the result always fits. */
+        snprintf(path, sizeof(path), "%.400s/%.*s", backup_dir(), NAME_LEN - 1, names[i]);
         remove(path);
     }
 }

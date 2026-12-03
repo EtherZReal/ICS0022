@@ -593,8 +593,6 @@ static int session_loop(const char *username, const unsigned char *key)
 
 void vault_menu(const char *username, const unsigned char *key)
 {
-    char name[64];
-
     input_set_timeout(SESSION_TIMEOUT_SECONDS);
     int expired = session_loop(username, key);
     input_set_timeout(0);
