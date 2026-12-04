@@ -28,7 +28,7 @@ When the program starts it shows the main menu: **1. Register**, **2. Login**, *
 **Registering.** Choose 1 and enter a username, then a master password twice.
 
 - Username (case-sensitive: Alice and alice are different accounts): 3–32 characters, only letters, digits, `.`, `_` and `-`.
-- Master password: 8–72 characters. Use a long passphrase: it protects everything in your vault.
+- Master password: 8–72 bytes. Use a long passphrase: it protects everything in your vault.
 - Each user gets a separate vault that only that user's master password can open.
 - **There is no password recovery.** If you forget the master password, the vault cannot be decrypted, by you or anyone else.
 
@@ -36,7 +36,7 @@ When the program starts it shows the main menu: **1. Register**, **2. Login**, *
 
 ## 3. The vault menu
 
-After logging in you see your vault menu. Site names must use letters, digits, `.`, `_` or `-` (1–64 characters); usernames and passwords for a site can be 1–99 characters; control characters are not allowed.
+After logging in you see your vault menu. Site names must use letters, digits, `.`, `_` or `-` (1–64 characters); usernames and passwords for a site can be 1–99 bytes; control characters are not allowed.
 
 | Choice | What it does | Master password asked? |
 |---|---|---|
